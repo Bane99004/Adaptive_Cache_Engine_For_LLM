@@ -10,7 +10,7 @@ from __future__ import annotations
 from src.cache import adaptive_cache
 
 
-@adaptive_cache(ttl=0.0)
+@adaptive_cache(ttl=0.0, match_mode="exact")
 def calculate(expr: str) -> float | int:
     """
     Evaluate a basic mathematical expression string.

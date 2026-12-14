@@ -49,6 +49,14 @@ DEPENDENCIES: List[Dependency] = [
         description="Production-grade ASGI web server implementation",
         required_for_layer="L5",
     ),
+    # L2: Semantic cache embeddings
+    Dependency(
+        name="google-genai",
+        version_spec=">=1.0.0",
+        category="cache",
+        description="Official Google GenAI SDK for semantic cache embeddings",
+        required_for_layer="L2",
+    ),
     # L4: Agent & LLM layer
     Dependency(
         name="openai",

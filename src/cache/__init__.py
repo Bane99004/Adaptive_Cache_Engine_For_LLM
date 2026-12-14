@@ -1,10 +1,5 @@
 """
-L1 & L2 — Cache Layer
-
-Exports:
-- L1 Core: BaseCache, LRUCache, LFUCache, AdaptiveCache, CacheMetrics
-- L2 Manager: CacheManager
-- Decorator: adaptive_cache (reusable wrapper for any function)
+L1 & L2 — Cache Layer Exports
 """
 
 from src.cache.adaptive import AdaptiveCache
@@ -16,9 +11,9 @@ from src.cache.manager import (
     CacheManager,
     get_default_cache_manager,
     reset_default_cache_manager,
-    set_default_cache_manager,
 )
 from src.cache.metrics import CacheMetrics
+from src.cache.semantic import SemanticMatcher
 
 __all__ = [
     "BaseCache",
@@ -27,8 +22,8 @@ __all__ = [
     "AdaptiveCache",
     "CacheMetrics",
     "CacheManager",
+    "SemanticMatcher",
     "adaptive_cache",
     "get_default_cache_manager",
-    "set_default_cache_manager",
     "reset_default_cache_manager",
 ]

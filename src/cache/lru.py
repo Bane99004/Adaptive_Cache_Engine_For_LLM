@@ -28,6 +28,11 @@ class LRUCache(BaseCache):
         self._dll = DoublyLinkedList()
         self.metrics = CacheMetrics()
 
+    def peek(self, key: str) -> Any | None:
+        """Return the cached value for *key* without updating recency or metrics."""
+        node = self._map.get(key)
+        return node.value if node is not None else None
+
     def get(self, key: str) -> Any | None:
         node = self._map.get(key)
         if node is None:

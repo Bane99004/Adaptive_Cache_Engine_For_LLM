@@ -77,14 +77,16 @@ with st.sidebar:
     with st.container(border=True):
         st.markdown("**`search_catalog`**")
         st.markdown("- **TTL:** `300s` (5 min)")
+        st.markdown("- **Match Mode:** `semantic` (`>= 0.75`)")
         st.markdown("- **Scope:** Shared Cache Pool")
-        st.markdown("- **Decorator:** `@adaptive_cache(ttl=300.0)`")
+        st.markdown("- **Decorator:** `@adaptive_cache(ttl=300.0, match_mode='semantic', similarity_threshold=0.75)`")
 
     with st.container(border=True):
         st.markdown("**`calculate`**")
         st.markdown("- **TTL:** `0s` (Permanent / No Expiry)")
+        st.markdown("- **Match Mode:** `exact`")
         st.markdown("- **Scope:** Shared Cache Pool")
-        st.markdown("- **Decorator:** `@adaptive_cache(ttl=0.0)`")
+        st.markdown("- **Decorator:** `@adaptive_cache(ttl=0.0, match_mode='exact')`")
 
     st.divider()
 

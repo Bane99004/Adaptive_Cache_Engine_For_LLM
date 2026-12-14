@@ -14,7 +14,6 @@ from typing import Any
 from src.cache.base import BaseCache
 from src.cache.metrics import CacheMetrics
 
-
 class LFUCache(BaseCache):
     """
     Least Frequently Used cache.
@@ -61,6 +60,10 @@ class LFUCache(BaseCache):
         return evicted_key
 
     # --- public interface ---
+
+    def peek(self, key: str) -> Any | None:
+        """Return the cached value for *key* without updating frequency or metrics."""
+        return self._values.get(key)
 
     def get(self, key: str) -> Any | None:
         if key not in self._values:

@@ -23,6 +23,13 @@ class CachePolicy(str, Enum):
     ADAPTIVE = "ADAPTIVE"
 
 
+class MatchMode(str, Enum):
+    """Supported cache lookup matching strategies."""
+
+    EXACT = "exact"
+    SEMANTIC = "semantic"
+
+
 @dataclass
 class CacheConfig:
     """
@@ -39,6 +46,9 @@ class CacheConfig:
                               tool call (seconds). Used to make cache hits
                               visibly faster than misses during demos.
         policy:               Active eviction policy.
+        match_mode:           Cache lookup strategy ('exact' or 'semantic').
+        similarity_threshold: Minimum similarity score in [0.0, 1.0] required
+                              for a semantic cache hit.
     """
 
     capacity: int = 64
@@ -47,6 +57,8 @@ class CacheConfig:
     hit_rate_threshold: float = 0.5
     tool_delay_seconds: float = 0.3
     policy: CachePolicy = CachePolicy.ADAPTIVE
+    match_mode: MatchMode = MatchMode.EXACT
+    similarity_threshold: float = 0.75
 
 
 def default_config() -> CacheConfig:

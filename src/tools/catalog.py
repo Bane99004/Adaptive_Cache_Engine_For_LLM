@@ -133,7 +133,7 @@ class ProductCatalog:
 _DEFAULT_CATALOG = ProductCatalog()
 
 
-@adaptive_cache(ttl=300.0)
+@adaptive_cache(ttl=300.0, match_mode="semantic", similarity_threshold=0.75)
 def search_catalog(
     category: str | None = None,
     max_price: float | None = None,

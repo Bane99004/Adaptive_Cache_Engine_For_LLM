@@ -29,6 +29,8 @@ class ChatResponse:
     args: dict[str, Any] = field(default_factory=dict)
     hit: bool = False
     latency_ms: float = 0.0
+    match_type: str = "miss"
+    similarity: float = 0.0
     trace: ToolTrace | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -39,6 +41,8 @@ class ChatResponse:
             "args": self.args,
             "hit": self.hit,
             "latency_ms": round(self.latency_ms, 2),
+            "match_type": self.match_type,
+            "similarity": round(self.similarity, 4),
             "trace": asdict(self.trace) if self.trace is not None else None,
         }
 

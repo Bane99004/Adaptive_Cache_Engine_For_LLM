@@ -833,3 +833,57 @@ simplified/
 - Wired `GET /stats` in `src/api/routers/cache.py` (L5) to combine L2 `cache_mgr.stats()` (General Pool) with L3 `tool.func.function_stats()` (Per-Function Breakdown).
 - Verified: Both direct decorator queries and HTTP GET /stats work seamlessly without layer violations.
 
+
+=== STEP TRACKING: SEMANTIC & EXACT MATCHING SUPPORT ===
+- Added `MatchMode` enum (`exact` | `semantic`) and `similarity_threshold` (default `0.75`) to `src/config/cache_config.py` and `CacheConfig`.
+- Extended `CacheResult` and `ToolTrace` in `src/models/cache_models.py` with `matched_key`, `match_type`, and `similarity`.
+- Added non-mutating `peek(key)` to `BaseCache`, `LRUCache`, `LFUCache`, and `AdaptiveCache` so L1 metrics and shadow simulators never double-count during semantic candidate scanning.
+- Implemented `SemanticMatcher` in `src/cache/semantic.py` using NumPy cosine similarity over canonicalized tokens/synonyms + character n-grams, numeric mismatch guarding, structured field comparison, and optional custom `embed_fn` support.
+- Updated `CacheManager` (`src/cache/manager.py`) and `@adaptive_cache` (`src/cache/decorator.py`) to accept `match_mode` and `similarity_threshold` parameters with per-mode hit tracking (`exact_hits`, `semantic_hits`).
+- Configured `search_catalog` with `match_mode='semantic', similarity_threshold=0.75` and `calculate` with `match_mode='exact'`.
+- Updated L4 (`ToolExecutor`, `Agent`, `ChatResponse`), L5 (`schemas.py`, `cache.py`, `chat.py`), and L7 (`dashboard/app.py`, `dashboard/components.py`) to surface exact vs semantic matches and similarity scores.
+- Verified end-to-end across CacheManager, @adaptive_cache, TTL expiry, AdaptiveCache, FastAPI endpoints, and Streamlit dashboard syntax.
+
+
+=== STEP TRACKING: SIMPLIFIED SEMANTIC SEARCH WITH GOOGLE GEMINI API KEY ===
+- Simplified `src/cache/semantic.py` (~105 lines) to remove heuristic overengineering.
+- Implemented Google Gemini Embeddings (`gemini-embedding-001` via `GOOGLE_API_KEY` / `GEMINI_API_KEY`) using `httpx` + NumPy cosine similarity, with embedding memoization and a minimal offline token-cosine fallback if no API key is configured.
+- Wired `google_api_key` support and embedding cache cleanup into `CacheManager`.
+- Verified Google Gemini REST request format, cosine similarity matching, offline fallback, no false hits across categories, and FastAPI endpoints.
+
+
+=== STEP TRACKING: CO-LOCATED EMBEDDINGS INSIDE CACHE ENTRIES ===
+- Moved embedding storage from a separate dict inside `SemanticMatcher` directly into `_CacheEntry.embedding` alongside `value`, `expires_at`, and `args`.
+- `CacheManager.store()` computes and stores the embedding with the entry when `match_mode='semantic'`, and skips embedding (`None`) for `match_mode='exact'`.
+- `CacheManager._find_semantic_match()` avoids embedding the incoming query on an empty cache and reuses each candidate's stored `entry.embedding` directly.
+- When L1 evicts an entry, its embedding is automatically evicted together with its raw value and args.
+- Verified co-location, zero redundant API calls, exact-mode skip, eviction cleanup, and FastAPI endpoints.
+
+
+=== STEP TRACKING: REMOVED BAG-OF-WORDS FALLBACK ===
+- Removed `_token_cosine`, `_STOPWORDS`, `re`, and `Counter` fallback from `src/cache/semantic.py`.
+- Semantic similarity now relies strictly on Google Gemini Embeddings (`gemini-embedding-001`) via `GOOGLE_API_KEY` / `GEMINI_API_KEY` (returning `0.0` / miss when unavailable).
+- Added early return in `CacheManager._find_semantic_match()` when `query_embedding` is `None`.
+- Verified Google embedding match, clean miss without API key (while exact match still works), and FastAPI endpoints.
+
+
+=== STEP TRACKING: SWITCHED SEMANTIC EMBEDDINGS TO GOOGLE-GENAI SDK ===
+- Replaced raw `httpx` REST calls in `src/cache/semantic.py` with the official `google-genai` SDK (`from google import genai`, `client.models.embed_content(model='gemini-embedding-001', contents=text)`).
+- Installed `google-genai` into `.venv` and added it to `requirements.py` / `requirements.txt`.
+- Kept embeddings co-located inside `_CacheEntry` alongside raw `value` and `args`, with no offline bag-of-words fallback.
+- Verified with `types.EmbedContentResponse`, exact/semantic cache flow, missing-key safety, and FastAPI endpoints.
+
+
+=== STEP TRACKING: REMOVED OVERENGINEERING ACROSS PROJECT ===
+- Streamlined `src/cache/manager.py` (472 -> ~235 lines): removed duplicate `store_by_key`, `set_default_cache_manager`, and repetitive `CacheResult` / `stats()` dicts.
+- Streamlined `src/cache/decorator.py` (317 -> ~155 lines): removed redundant config-sync hacks and `cache_config()` mutation helper.
+- Streamlined `src/cache/semantic.py` (121 -> ~69 lines): minimal `google-genai` wrapper with NumPy cosine similarity.
+- Streamlined `src/cache/adaptive.py` (302 -> ~162 lines): preserved full shadow-simulator & reconstruction logic without boilerplate.
+- Streamlined `src/agent/executor.py`, `src/api/schemas.py`, `src/api/routers/benchmark.py`, and `dashboard/` (removed unused `update_config`, dead `pending_l6` stub, and duplicate dashboard cards/table).
+- Verified all tests, dashboard syntax, AdaptiveCache, Google GenAI semantic matching, and FastAPI endpoints pass.
+
+
+=== STEP TRACKING: MADE PEEK ABSTRACT IN BASECACHE ===
+- Marked `peek(self, key: str)` as `@abstractmethod` in `src/cache/base.py`.
+- Verified `LRUCache`, `LFUCache`, and `AdaptiveCache` enforce and satisfy the contract, and subclasses missing `peek` raise `TypeError`.
+

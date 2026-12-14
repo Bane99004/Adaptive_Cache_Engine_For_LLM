@@ -18,15 +18,24 @@ def render_chat_message(response: dict[str, Any]) -> None:
     Display a single chat response with hit/miss badge and latency.
 
     Args:
-        response: Dict from POST /chat with answer, tool, hit, latency_ms.
+        response: Dict from POST /chat with answer, tool, hit, latency_ms, match_type, similarity.
     """
     hit = response.get("hit", False)
     tool = response.get("tool")
     latency = response.get("latency_ms", 0.0)
+    match_type = response.get("match_type", "exact" if hit else "miss")
+    similarity = response.get("similarity", 1.0 if hit else 0.0)
 
     # Hit/miss badge
-    badge = "🟢 Cache HIT" if hit else "🔴 Cache MISS"
-    badge_color = "green" if hit else "red"
+    if hit and match_type == "semantic":
+        badge = f"🟣 Semantic HIT ({similarity * 100:.0f}%)"
+        badge_color = "violet"
+    elif hit:
+        badge = "🟢 Exact HIT"
+        badge_color = "green"
+    else:
+        badge = "🔴 Cache MISS"
+        badge_color = "red"
 
     with st.chat_message("assistant"):
         st.markdown(response.get("answer", ""))
@@ -41,21 +50,25 @@ def render_stats_panel(stats: dict[str, Any]) -> None:
     """
     Display live cache statistics separated into:
     1. General Cache (Shared Pool metrics: hit rate, capacity, size, evictions, policy)
-    2. Per-Function Cache Breakdown (Configured TTL, hits, misses, hit rate per tool)
+    2. Per-Function Cache Breakdown (Configured TTL, match mode, hits, misses, hit rate per tool)
     """
     # ── 1. General Cache Overview ──
     st.markdown("### 🌐 General Cache (Shared Pool)")
     col1, col2, col3, col4 = st.columns(4)
     col1.metric("Overall Hit Rate", f"{stats.get('hit_rate', 0) * 100:.1f}%")
     col2.metric("Total Hits / Misses", f"{stats.get('hits', 0)} / {stats.get('misses', 0)}")
-    col3.metric("Evictions", stats.get("evictions", 0))
+    col3.metric(
+        "Exact / Semantic Hits",
+        f"{stats.get('exact_hits', 0)} / {stats.get('semantic_hits', 0)}",
+    )
     col4.metric("Size / Capacity", f"{stats.get('size', 0)} / {stats.get('capacity', 0)}")
 
-    col5, col6, col7 = st.columns(3)
+    col5, col6, col7, col8 = st.columns(4)
     col5.metric("Policy", stats.get("policy", "N/A"))
     col6.metric("Active Sub-Policy", stats.get("active_policy", "N/A"))
+    col7.metric("Default Match Mode", str(stats.get("match_mode", "exact")).upper())
     switches = stats.get("switch_history_count")
-    col7.metric("Policy Switches", switches if switches is not None else 0)
+    col8.metric("Policy Switches", switches if switches is not None else 0)
 
     # Shadow stats if Adaptive
     shadow = stats.get("shadow_stats")
@@ -68,37 +81,25 @@ def render_stats_panel(stats: dict[str, Any]) -> None:
     st.divider()
 
     # ── 2. Per-Function Breakdown (Configured TTL & Function Telemetry) ──
-    st.markdown("### 🎯 Per-Function Cache & TTL Breakdown")
-    st.caption("Each function defines its own strict caching behavior and TTL via `@adaptive_cache`:")
+    st.markdown("### 🎯 Per-Function Cache & Match Mode Breakdown")
+    st.caption("Each function defines its own match mode and TTL via `@adaptive_cache`:")
 
     functions_data = stats.get("functions", {})
     if not functions_data:
         st.info("No decorated functions tracked yet.")
         return
 
-    # Visual Cards for each function
-    for fn_name, fn_info in functions_data.items():
-        ttl_val = fn_info.get("ttl_seconds")
-        ttl_display = "∞ Permanent (0s)" if (ttl_val == 0 or ttl_val == 0.0) else (f"{ttl_val}s" if ttl_val is not None else "Default")
-        hit_rate = fn_info.get("hit_rate", 0.0) * 100
-
-        with st.container(border=True):
-            f_col1, f_col2, f_col3, f_col4, f_col5 = st.columns([1.5, 1.2, 1, 1.2, 1])
-            f_col1.markdown(f"**Function:** `{fn_name}`")
-            f_col2.metric("Configured TTL", ttl_display)
-            f_col3.metric("Hit Rate", f"{hit_rate:.1f}%")
-            f_col4.metric("Hits / Misses", f"{fn_info.get('hits', 0)} / {fn_info.get('misses', 0)}")
-            f_col5.metric("Cached Keys", fn_info.get("cached_entries", 0))
-
-    # Clean structured table
     table_rows = []
     for fn_name, fn_info in functions_data.items():
         ttl_val = fn_info.get("ttl_seconds")
         ttl_str = "∞ Permanent (0s)" if (ttl_val == 0 or ttl_val == 0.0) else (f"{ttl_val}s" if ttl_val is not None else "Default")
         table_rows.append({
             "Function": fn_name,
+            "Match Mode": str(fn_info.get("match_mode", "exact")).upper(),
+            "Threshold": fn_info.get("similarity_threshold"),
             "Configured TTL": ttl_str,
-            "Hits": fn_info.get("hits", 0),
+            "Exact Hits": fn_info.get("exact_hits", 0),
+            "Semantic Hits": fn_info.get("semantic_hits", 0),
             "Misses": fn_info.get("misses", 0),
             "Total Calls": fn_info.get("total", 0),
             "Hit Rate (%)": round(fn_info.get("hit_rate", 0.0) * 100, 2),

@@ -2,7 +2,7 @@
 Common Cache Interface
 
 Abstract base class that every cache policy (LRU, LFU, Adaptive) implements.
-Guarantees a uniform contract: get, put, keys, size, clear.
+Guarantees a uniform contract: get, peek, put, keys, size, clear.
 """
 
 from __future__ import annotations
@@ -32,10 +32,13 @@ class BaseCache(ABC):
         """Return the cached value for *key*, or None on a miss."""
 
     @abstractmethod
+    def peek(self, key: str) -> Any | None:
+        """Return the cached value for *key* without altering eviction order or metrics."""
+
+    @abstractmethod
     def put(self, key: str, value: Any) -> str | None:
         """
         Store *key* → *value*.
-
         Returns the evicted key if an eviction was needed, else None.
         """
 

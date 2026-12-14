@@ -1,13 +1,8 @@
 """
 L2 — Cache Manager
 
-Orchestrates caching across policies (NONE, LRU, LFU, ADAPTIVE),
-constructs canonical cache keys, enforces TTL, handles configuration updates,
-and aggregates metrics.
-
-Strict Boundary:
-- Does NOT execute tools or fetch data.
-- Answers "hit or miss?" on lookup and stores whatever it is handed.
+Coordinates key generation, exact/semantic lookup, TTL checks, policy routing
+(NONE, LRU, LFU, ADAPTIVE), and telemetry.
 """
 
 from __future__ import annotations
@@ -22,117 +17,163 @@ from src.cache.base import BaseCache
 from src.cache.lfu import LFUCache
 from src.cache.lru import LRUCache
 from src.cache.metrics import CacheMetrics
-from src.config.cache_config import CacheConfig, CachePolicy, default_config
+from src.cache.semantic import SemanticMatcher
+from src.config.cache_config import CacheConfig, CachePolicy, MatchMode, default_config
 from src.models.cache_models import CacheResult
 
 
-@dataclass(frozen=True)
+def _parse_mode(mode: MatchMode | str) -> MatchMode:
+    if isinstance(mode, MatchMode):
+        return mode
+    try:
+        return MatchMode(str(mode).strip().lower())
+    except ValueError as exc:
+        raise ValueError(f"Unsupported match_mode '{mode}'. Expected 'exact' or 'semantic'.") from exc
+
+
+@dataclass
 class _CacheEntry:
-    """Internal container wrapping a cached value with its expiration timestamp."""
+    """Stores a cached result alongside TTL, original args, and optional embedding."""
 
     value: Any
     expires_at: float | None = None
+    args: dict[str, Any] | None = None
+    embedding: list[float] | None = None
 
-    def is_expired(self, now: float | None = None) -> bool:
-        """Return True if this entry has passed its TTL."""
-        if self.expires_at is None:
-            return False
-        current_time = now if now is not None else time.time()
-        return current_time > self.expires_at
+    def is_expired(self) -> bool:
+        return self.expires_at is not None and time.time() > self.expires_at
 
 
 class CacheManager:
-    """
-    L2 Cache Manager.
+    """L2 Cache Manager supporting exact and semantic lookups across eviction policies."""
 
-    Provides a unified lookup/store interface with:
-    - Deterministic key creation from (tool_name, sorted JSON args)
-    - Policy routing (NONE, LRU, LFU, ADAPTIVE)
-    - TTL expiration tracking
-    - Runtime configuration updates and stats export
-    """
-
-    def __init__(self, config: CacheConfig | None = None) -> None:
+    def __init__(
+        self,
+        config: CacheConfig | None = None,
+        google_api_key: str | None = None,
+    ) -> None:
         self._config = config if config is not None else default_config()
         self._cache: BaseCache | None = None
         self._none_metrics = CacheMetrics()
+        self._semantic = SemanticMatcher(api_key=google_api_key)
+        self._exact_hits = 0
+        self._semantic_hits = 0
         self._init_cache()
 
-    # ── Initialization and Policy Management ──
-
     def _init_cache(self) -> None:
-        """Instantiate the appropriate cache backend based on current policy."""
-        policy = self._config.policy
-        capacity = self._config.capacity
-
+        policy, cap = self._config.policy, self._config.capacity
         if policy == CachePolicy.NONE:
             self._cache = None
         elif policy == CachePolicy.LRU:
-            self._cache = LRUCache(capacity=capacity)
+            self._cache = LRUCache(cap)
         elif policy == CachePolicy.LFU:
-            self._cache = LFUCache(capacity=capacity)
+            self._cache = LFUCache(cap)
         elif policy == CachePolicy.ADAPTIVE:
             self._cache = AdaptiveCache(
-                capacity=capacity,
+                cap,
                 window_size=self._config.window_size,
-                switch_threshold=self._config.hit_rate_threshold
-                if hasattr(self._config, "hit_rate_threshold")
-                else 0.05,
+                switch_threshold=self._config.hit_rate_threshold,
             )
         else:
             raise ValueError(f"Unsupported cache policy: {policy}")
 
-    # ── Key Generation ──
-
     @staticmethod
     def build_key(tool: str, args: dict[str, Any] | None = None) -> str:
-        """
-        Build a deterministic cache key from tool name and argument dictionary.
+        """Build a canonical cache key from tool name and sorted JSON args."""
+        serialized = json.dumps(args or {}, sort_keys=True, default=str)
+        return f"{tool}:{serialized}"
 
-        Arguments are serialized with keys sorted so different key ordering
-        in the dictionary produces the exact same cache key string.
-        """
-        clean_args = args if args is not None else {}
-        serialized_args = json.dumps(clean_args, sort_keys=True, default=str)
-        return f"{tool}:{serialized_args}"
+    def _find_semantic_match(
+        self,
+        tool: str,
+        args: dict[str, Any],
+        exact_key: str,
+        threshold: float,
+    ) -> tuple[str, Any, float] | None:
+        if self._cache is None:
+            return None
 
-    # ── Lookup & Store ──
+        prefix = f"{tool}:"
+        candidates: list[tuple[str, _CacheEntry]] = []
+        for k in self._cache.keys():
+            if k == exact_key or not k.startswith(prefix):
+                continue
+            entry = self._cache.peek(k)
+            if isinstance(entry, _CacheEntry) and not entry.is_expired() and entry.args is not None:
+                candidates.append((k, entry))
 
-    def lookup(self, tool: str, args: dict[str, Any] | None = None) -> CacheResult:
-        """
-        Perform a cache lookup for a tool call.
+        if not candidates:
+            return None
 
-        Returns CacheResult(key, value, hit, latency_ms).
-        - If policy is NONE, immediately returns a miss.
-        - If key exists but is expired by TTL, records a miss and returns hit=False.
-        - Otherwise returns the cached value with hit=True.
-        """
-        start_time = time.perf_counter()
-        key = self.build_key(tool, args)
+        query_vec = self._semantic.embed(args)
+        if query_vec is None:
+            return None
+
+        best: tuple[str, Any, float] | None = None
+        for cand_key, entry in candidates:
+            if entry.embedding is None:
+                entry.embedding = self._semantic.embed(entry.args)
+            sim = self._semantic.score(query_vec, entry.embedding)
+            if sim >= threshold and (best is None or sim > best[2]):
+                best = (cand_key, entry.value, sim)
+        return best
+
+    def lookup(
+        self,
+        tool: str,
+        args: dict[str, Any] | None = None,
+        match_mode: MatchMode | str | None = None,
+        similarity_threshold: float | None = None,
+    ) -> CacheResult:
+        """Look up a tool call using exact or semantic matching."""
+        start = time.perf_counter()
+        clean_args = args or {}
+        exact_key = self.build_key(tool, clean_args)
+
+        mode = _parse_mode(match_mode if match_mode is not None else self._config.match_mode)
+        threshold = float(
+            similarity_threshold if similarity_threshold is not None else self._config.similarity_threshold
+        )
+        if not 0.0 <= threshold <= 1.0:
+            raise ValueError(f"similarity_threshold must be between 0.0 and 1.0, got {threshold}")
+
+        def elapsed() -> float:
+            return (time.perf_counter() - start) * 1000.0
 
         if self._config.policy == CachePolicy.NONE or self._cache is None:
             self._none_metrics.record_miss()
-            latency_ms = (time.perf_counter() - start_time) * 1000.0
-            return CacheResult(key=key, value=None, hit=False, latency_ms=latency_ms)
+            return CacheResult(key=exact_key, value=None, hit=False, latency_ms=elapsed())
 
-        raw_entry = self._cache.get(key)
+        # 1. Exact lookup
+        peeked = self._cache.peek(exact_key)
+        expired = isinstance(peeked, _CacheEntry) and peeked.is_expired()
+        if peeked is not None and not expired:
+            entry = self._cache.get(exact_key)
+            val = entry.value if isinstance(entry, _CacheEntry) else entry
+            self._exact_hits += 1
+            return CacheResult(
+                key=exact_key, value=val, hit=True, latency_ms=elapsed(),
+                matched_key=exact_key, match_type="exact", similarity=1.0,
+            )
 
-        if raw_entry is None:
-            latency_ms = (time.perf_counter() - start_time) * 1000.0
-            return CacheResult(key=key, value=None, hit=False, latency_ms=latency_ms)
+        # 2. Semantic fallback
+        if mode == MatchMode.SEMANTIC:
+            match = self._find_semantic_match(tool, clean_args, exact_key, threshold)
+            if match is not None:
+                matched_key, val, sim = match
+                self._cache.get(matched_key)
+                self._semantic_hits += 1
+                return CacheResult(
+                    key=exact_key, value=val, hit=True, latency_ms=elapsed(),
+                    matched_key=matched_key, match_type="semantic", similarity=round(sim, 4),
+                )
 
-        # Check TTL expiration
-        if isinstance(raw_entry, _CacheEntry):
-            if raw_entry.is_expired():
-                # Entry expired: treat as miss
-                latency_ms = (time.perf_counter() - start_time) * 1000.0
-                return CacheResult(key=key, value=None, hit=False, latency_ms=latency_ms)
-            val = raw_entry.value
+        # 3. Miss
+        if peeked is None:
+            self._cache.get(exact_key)
         else:
-            val = raw_entry
-
-        latency_ms = (time.perf_counter() - start_time) * 1000.0
-        return CacheResult(key=key, value=val, hit=True, latency_ms=latency_ms)
+            self._cache.metrics.record_miss()
+        return CacheResult(key=exact_key, value=None, hit=False, latency_ms=elapsed())
 
     def store(
         self,
@@ -140,138 +181,82 @@ class CacheManager:
         args: dict[str, Any] | None,
         value: Any,
         ttl_seconds: float | None = None,
+        match_mode: MatchMode | str | None = None,
     ) -> None:
-        """Store a computed tool result into the cache with TTL wrapping."""
+        """Store a tool result with TTL and optional semantic embedding."""
         if self._config.policy == CachePolicy.NONE or self._cache is None:
             return
 
-        key = self.build_key(tool, args)
-        self.store_by_key(key, value, ttl_seconds=ttl_seconds)
+        clean_args = args or {}
+        mode = _parse_mode(match_mode if match_mode is not None else self._config.match_mode)
+        ttl = ttl_seconds if ttl_seconds is not None else self._config.ttl_seconds
+        expires_at = time.time() + ttl if ttl > 0 else None
+        embedding = self._semantic.embed(clean_args) if mode == MatchMode.SEMANTIC else None
 
-    def store_by_key(
-        self,
-        key: str,
-        value: Any,
-        ttl_seconds: float | None = None,
-    ) -> None:
-        """Store a value directly by its precomputed key, optionally overriding TTL."""
-        if self._config.policy == CachePolicy.NONE or self._cache is None:
-            return
-
-        effective_ttl = (
-            ttl_seconds if ttl_seconds is not None else self._config.ttl_seconds
+        key = self.build_key(tool, clean_args)
+        self._cache.put(
+            key,
+            _CacheEntry(value=value, expires_at=expires_at, args=clean_args, embedding=embedding),
         )
-        expires_at = (
-            time.time() + effective_ttl
-            if effective_ttl > 0
-            else None
-        )
-        entry = _CacheEntry(value=value, expires_at=expires_at)
-        self._cache.put(key, entry)
-
-    # ── Configuration & State Management ──
 
     @property
     def config(self) -> CacheConfig:
-        """Current cache configuration."""
         return self._config
 
     def update_config(self, new_config: CacheConfig) -> None:
-        """
-        Update the configuration dynamically.
-
-        If policy or capacity changes, re-initializes the cache backend.
-        """
-        policy_changed = new_config.policy != self._config.policy
-        capacity_changed = new_config.capacity != self._config.capacity
-
+        """Update configuration and reinitialize backend only if policy or capacity changes."""
+        reinit = new_config.policy != self._config.policy or new_config.capacity != self._config.capacity
         self._config = new_config
-
-        if policy_changed or capacity_changed:
+        if reinit:
             self._init_cache()
 
     def clear(self) -> None:
-        """Clear all entries and reset metrics."""
+        """Clear all cached entries and reset metrics."""
         if self._cache is not None:
             self._cache.clear()
         self._none_metrics.reset()
-
-    # ── Telemetry & Statistics ──
+        self._exact_hits = 0
+        self._semantic_hits = 0
 
     def stats(self) -> dict[str, Any]:
-        """
-        Export a telemetry dictionary representing cache state and performance.
-        """
-        policy_str = (
-            self._config.policy.value
-            if isinstance(self._config.policy, CachePolicy)
-            else str(self._config.policy)
-        )
-
-        if self._config.policy == CachePolicy.NONE or self._cache is None:
-            metrics_snap = self._none_metrics.snapshot()
-            return {
-                "policy": policy_str,
-                "active_policy": "NONE",
-                "capacity": self._config.capacity,
-                "size": 0,
-                "ttl_seconds": self._config.ttl_seconds,
-                "hits": metrics_snap["hits"],
-                "misses": metrics_snap["misses"],
-                "evictions": metrics_snap["evictions"],
-                "total": metrics_snap["total"],
-                "hit_rate": metrics_snap["hit_rate"],
-            }
-
-        metrics_snap = self._cache.metrics.snapshot()
-        base_stats = {
+        """Export cache performance metrics and active configuration."""
+        is_none = self._config.policy == CachePolicy.NONE or self._cache is None
+        snap = self._none_metrics.snapshot() if is_none else self._cache.metrics.snapshot()
+        policy_str = self._config.policy.value
+        data: dict[str, Any] = {
             "policy": policy_str,
-            "active_policy": getattr(self._cache, "active_policy", policy_str),
+            "active_policy": "NONE" if is_none else getattr(self._cache, "active_policy", policy_str),
+            "match_mode": self._config.match_mode.value,
+            "similarity_threshold": self._config.similarity_threshold,
             "capacity": self._config.capacity,
-            "size": self._cache.size(),
+            "size": 0 if is_none else self._cache.size(),
             "ttl_seconds": self._config.ttl_seconds,
-            "hits": metrics_snap["hits"],
-            "misses": metrics_snap["misses"],
-            "evictions": metrics_snap["evictions"],
-            "total": metrics_snap["total"],
-            "hit_rate": metrics_snap["hit_rate"],
+            "hits": snap["hits"],
+            "exact_hits": 0 if is_none else self._exact_hits,
+            "semantic_hits": 0 if is_none else self._semantic_hits,
+            "misses": snap["misses"],
+            "evictions": snap["evictions"],
+            "total": snap["total"],
+            "hit_rate": snap["hit_rate"],
         }
-
-        # Include shadow statistics if running under Adaptive policy
         if isinstance(self._cache, AdaptiveCache):
-            base_stats["shadow_stats"] = self._cache.shadow_stats
-            base_stats["switch_history_count"] = len(self._cache._switch_history)
+            data["shadow_stats"] = self._cache.shadow_stats
+            data["switch_history_count"] = len(self._cache._switch_history)
+        return data
 
-        return base_stats
 
-
-# Global default CacheManager singleton for application-wide unified caching
 _DEFAULT_CACHE_MANAGER: CacheManager | None = None
 
 
 def get_default_cache_manager(config: CacheConfig | None = None) -> CacheManager:
-    """
-    Get or initialize the global shared CacheManager singleton.
-
-    If not yet created, creates one using the provided config (or default_config).
-    """
+    """Get or create the shared application CacheManager."""
     global _DEFAULT_CACHE_MANAGER
     if _DEFAULT_CACHE_MANAGER is None:
-        _DEFAULT_CACHE_MANAGER = CacheManager(
-            config if config is not None else default_config()
-        )
+        _DEFAULT_CACHE_MANAGER = CacheManager(config or default_config())
     return _DEFAULT_CACHE_MANAGER
 
 
-def set_default_cache_manager(manager: CacheManager) -> None:
-    """Explicitly assign a shared CacheManager instance."""
-    global _DEFAULT_CACHE_MANAGER
-    _DEFAULT_CACHE_MANAGER = manager
-
-
 def reset_default_cache_manager() -> None:
-    """Reset the global default cache manager (useful for test isolation)."""
+    """Reset the shared application CacheManager."""
     global _DEFAULT_CACHE_MANAGER
     _DEFAULT_CACHE_MANAGER = None
-
-

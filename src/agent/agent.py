@@ -156,5 +156,7 @@ class Agent:
             args=tool_args,
             hit=trace.cache_hit,
             latency_ms=total_latency_ms,
+            match_type=trace.match_type,
+            similarity=trace.similarity,
             trace=trace,
         )

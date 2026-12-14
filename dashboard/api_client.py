@@ -46,34 +46,6 @@ def get_stats() -> dict[str, Any]:
         return resp.json()
 
 
-def update_config(
-    capacity: int | None = None,
-    ttl_seconds: float | None = None,
-    policy: str | None = None,
-    window_size: int | None = None,
-) -> dict[str, Any]:
-    """
-    PUT /config — Update cache configuration at runtime.
-
-    Returns:
-        Dict with keys: status, config.
-    """
-    payload: dict[str, Any] = {}
-    if capacity is not None:
-        payload["capacity"] = capacity
-    if ttl_seconds is not None:
-        payload["ttl_seconds"] = ttl_seconds
-    if policy is not None:
-        payload["policy"] = policy
-    if window_size is not None:
-        payload["window_size"] = window_size
-
-    with _client() as client:
-        resp = client.put("/config", json=payload)
-        resp.raise_for_status()
-        return resp.json()
-
-
 def clear_cache() -> dict[str, Any]:
     """
     DELETE /cache — Clear all cache entries and reset metrics.

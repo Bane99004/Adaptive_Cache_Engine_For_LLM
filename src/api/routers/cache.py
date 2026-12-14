@@ -68,11 +68,16 @@ def update_cache_config(
         if payload.tool_delay_seconds is not None
         else current.tool_delay_seconds,
         policy=payload.policy if payload.policy is not None else current.policy,
+        match_mode=payload.match_mode if payload.match_mode is not None else current.match_mode,
+        similarity_threshold=payload.similarity_threshold
+        if payload.similarity_threshold is not None
+        else current.similarity_threshold,
     )
 
     cache_mgr.update_config(new_config)
     config_dict = asdict(new_config)
     config_dict["policy"] = new_config.policy.value
+    config_dict["match_mode"] = new_config.match_mode.value
 
     return ConfigResponseSchema(status="updated", config=config_dict)
 

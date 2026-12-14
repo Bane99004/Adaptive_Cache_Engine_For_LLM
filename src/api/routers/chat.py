@@ -36,4 +36,6 @@ def chat_endpoint(
         args=response.args,
         hit=response.hit,
         latency_ms=response.latency_ms,
+        match_type=response.match_type,
+        similarity=response.similarity,
     )
