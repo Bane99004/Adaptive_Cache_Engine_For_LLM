@@ -887,3 +887,76 @@ simplified/
 - Marked `peek(self, key: str)` as `@abstractmethod` in `src/cache/base.py`.
 - Verified `LRUCache`, `LFUCache`, and `AdaptiveCache` enforce and satisfy the contract, and subclasses missing `peek` raise `TypeError`.
 
+
+=== STEP TRACKING: REPLACED AGENT & TOOLS WITH GEMINI + WEATHER (EXACT) + WEBSCRAPE (SEMANTIC) ===
+- Removed old overengineered agent & dummy tools (`executor.py`, `fallback.py`, `prompts.py`, `catalog.py`, `calculator.py`, `registry.py`).
+- Implemented `src/tools/weather.py` (`get_weather` via Open-Meteo API, `@adaptive_cache(ttl=300.0, match_mode='exact')`).
+- Implemented `src/tools/webscrape.py` (`scrape_web` via httpx + HTMLParser, `@adaptive_cache(ttl=600.0, match_mode='semantic', similarity_threshold=0.75)`).
+- Implemented simple Gemini tool-calling `Agent` in `src/agent/agent.py` using `google-genai` (`gemini-2.5-flash`) with zero fallbacks.
+- Updated `src/api/dependencies.py`, `src/api/routers/cache.py`, `src/api/routers/chat.py`, `src/benchmark/runner.py`, `dashboard/app.py`, and `requirements.py`.
+- Verified syntax, no-fallback enforcement, Weather exact hit, Webscrape semantic hit, FastAPI endpoints, and Benchmark Runner.
+
+
+=== STEP TRACKING: TRIP PLANNER AGENT ===
+- Updated `Agent` (`src/agent/agent.py`) as a Trip Planner using a multi-turn tool loop so Gemini calls both `get_weather(city)` and `scrape_web(query_or_url)` and combines live weather + scraped city info into a trip plan.
+- Switched `src/tools/webscrape.py` lookup to Wikipedia full-text search (`list=search`) so multi-word travel/attraction queries reliably resolve to a live Wikipedia article to scrape.
+- Added `tool_calls` breakdown to `ChatResponse`, `ChatResponseSchema`, `POST /chat`, and `dashboard/components.py` so each tool displays its own Exact HIT / Semantic HIT / MISS badge.
+- Updated `dashboard/app.py` chat prompt and description for Trip Planner usage.
+
+
+=== STEP TRACKING: REMOVED TOP-LEVEL SIMILARITY MAX SUMMARY ===
+- Removed misleading `similarity = max(...)` and top-level `similarity` field from `Agent.chat()`, `ChatResponse`, `ChatResponseSchema`, `POST /chat`, and `dashboard/components.py`.
+- Kept accurate per-tool metrics inside `tool_calls` (each call tracks its own `hit`, `match_type`, and `similarity`).
+
+
+=== STEP TRACKING: FIXED GEMINI CHAT 500 ERRORS ===
+- Updated `@adaptive_cache` in `src/cache/decorator.py` to return a real `@functools.wraps` function wrapper instead of a class instance so `google-genai` recognizes decorated tools natively (`inspect.isfunction` == True).
+- Updated `Agent` default model in `src/agent/agent.py` from `gemini-2.5-flash` (404 on new keys) to `gemini-3.5-flash-lite`.
+- Fixed Gemini multi-turn function response role from `role='tool'` to `types.Content(role='user', parts=response_parts)` (fixing 400 INVALID_ARGUMENT).
+- Tuned Trip Planner system instruction to call `get_weather` and `scrape_web` cleanly once per request.
+- Verified live end-to-end against Gemini API, Open-Meteo weather, Wikipedia webscrape, and Gemini embeddings.
+
+
+=== STEP TRACKING: FIXED @ADAPTIVE_CACHE FOR GOOGLE-GENAI FUNCTION INSPECTION ===
+- Refactored `src/cache/decorator.py` to return a real `@functools.wraps(func)` function (`wrapper`) instead of a `_CachedFunction` class instance.
+- `inspect.isfunction()` now returns `True` for decorated tools, allowing `google-genai` to automatically generate `FunctionDeclaration` schemas without raising `AttributeError: '_CachedFunction' object has no attribute 'function_declarations'`.
+
+
+=== STEP TRACKING: FIXED GEMINI FUNCTION RESPONSE ROLE ===
+- Fixed `400 INVALID_ARGUMENT: Role 'tool' is not supported` in `src/agent/agent.py` by changing `"role": "tool"` to `"role": "user"` when sending `function_response` parts back to Gemini.
+- Verified live `POST /chat` and `GET /stats` end-to-end with Gemini 2.5 Flash, Open-Meteo weather, and Wikipedia webscrape + Gemini embeddings (exact + semantic hits).
+
+
+=== STEP TRACKING: PASS ACTUAL SIMILARITY SCORE ON SEMANTIC MISS ===
+- Simplified `_find_semantic_match()` and `lookup()` in `src/cache/manager.py` so the highest candidate similarity is returned even when `sim < threshold` (recorded as a miss with its real similarity score instead of `0.0`).
+- Updated `src/cache/decorator.py` to preserve `res.similarity` on miss.
+- Verified below-threshold miss reports actual `0.8` and above-threshold hit reports semantic hit.
+
+
+=== STEP TRACKING: UPDATED WORKLOADS.PY FOR ADAPTIVE LLM TOOL BENCHMARKS ===
+- Replaced old math workloads in `src/benchmark/workloads.py` with 3 realistic Trip Planner tool workloads (`get_weather` + `scrape_web`):
+  1. `scan_burst` (popular cities + one-off scan bursts -> triggers LRU -> LFU)
+  2. `trend_shift` (Summer cities shift to Winter cities -> LRU beats LFU)
+  3. `mixed_adaptive` (scan bursts followed by winter trend shift -> triggers bi-directional LRU -> LFU -> LRU)
+- Added `BENCHMARK_EMBEDDINGS` and `benchmark_embed_text()` for deterministic offline semantic replay without burning Gemini API quota.
+- Updated `src/benchmark/__init__.py` exports and verified at `n=200` (`capacity=4, window_size=15`): on `mixed_adaptive`, `ADAPTIVE` achieves `68.0%` (2 switches: `lru->lfu`, `lfu->lru`), beating both fixed `LRU` (`62.0%`) and fixed `LFU` (`51.5%`).
+
+
+=== STEP TRACKING: UPDATED RUNNER.PY & RESULTS.PY FOR ADAPTIVE TOOL BENCHMARKS ===
+- Updated `BenchmarkRunResult` in `src/benchmark/results.py` to include `exact_hits`, `semantic_hits`, and `switch_history` (and added `exact_hits` / `semantic_hits` to CSV & DataFrame exports).
+- Updated `run_benchmark()` in `src/benchmark/runner.py` to default to `capacity=4, window_size=15, iterations=200`, replay `scan_burst`, `trend_shift`, and `mixed_adaptive` with deterministic `benchmark_embed_text()`, and record `exact_hits`, `semantic_hits`, and `switch_history`.
+- Verified via `POST /benchmark` with all 3 workloads x 4 policies.
+
+
+=== STEP TRACKING: UPDATED DASHBOARD BENCHMARK CONFIG & COMPONENTS ===
+- Updated `WORKLOAD_OPTIONS` in `dashboard/config.py` to `['all', 'scan_burst', 'trend_shift', 'mixed_adaptive']`.
+- Updated `render_benchmark_table()` and `render_benchmark_charts()` in `dashboard/components.py` with `Exact Hits`, `Semantic Hits`, `Policy Switches`, `Switch Path`, and Adaptive switch callouts.
+- Verified dashboard Python syntax and all 4 `POST /benchmark` workload options via FastAPI `TestClient`.
+
+
+=== STEP TRACKING: ADDED OPENAI FALLBACK FOR AGENT & SEMANTIC EMBEDDINGS ===
+- Updated `src/agent/agent.py` to use Google Gemini as primary and automatically fall back to OpenAI (`gpt-4o-mini` via `OPENAI_API_KEY` from `.env`) if Gemini fails or if only `OPENAI_API_KEY` is set.
+- Updated `src/cache/semantic.py` to fall back to OpenAI `text-embedding-3-small` when Gemini embeddings fail/unavailable, and added vector shape guard in `cosine_similarity()`.
+- Added `openai>=1.12.0` back to `requirements.py` and regenerated `requirements.txt`.
+- Verified end-to-end via `TestClient(app)` when Gemini raises `429 RESOURCE_EXHAUSTED`: OpenAI fallback runs both tools and serves exact + semantic cache hits cleanly.
+

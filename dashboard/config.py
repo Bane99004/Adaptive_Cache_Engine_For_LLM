@@ -10,8 +10,8 @@ PAGE_TITLE: str = "Adaptive Cache Management"
 PAGE_ICON: str = "⚡"
 PAGE_LAYOUT: str = "wide"
 
-WORKLOAD_OPTIONS: list[str] = ["all", "hot_keys", "sequential_scan", "phase_change"]
+WORKLOAD_OPTIONS: list[str] = ["all", "scan_burst", "trend_shift", "mixed_adaptive"]
 
 DEFAULT_ITERATIONS: int = 200
 MAX_ITERATIONS: int = 5000
-REQUEST_TIMEOUT: float = 30.0
+REQUEST_TIMEOUT: float = 90.0

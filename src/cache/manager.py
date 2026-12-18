@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import time
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Callable
 
 from src.cache.adaptive import AdaptiveCache
 from src.cache.base import BaseCache
@@ -51,14 +51,67 @@ class CacheManager:
         self,
         config: CacheConfig | None = None,
         google_api_key: str | None = None,
+        *,
+        policy: str | CachePolicy | None = None,
+        initial_policy: str | None = None,
+        capacity: int | None = None,
+        ttl_seconds: float | None = None,
+        window_size: int | None = None,
+        hit_rate_threshold: float | None = None,
+        similarity_threshold: float | None = None,
+        api_key: str | None = None,
+        openai_api_key: str | None = None,
+        embedding_model: str = "gemini-embedding-2",
+        openai_embedding_model: str = "text-embedding-3-small",
     ) -> None:
-        self._config = config if config is not None else default_config()
+        base = config if config is not None else default_config()
+        resolved_policy = (
+            policy
+            if isinstance(policy, CachePolicy)
+            else (CachePolicy(policy.upper()) if policy is not None else base.policy)
+        )
+        self._config = CacheConfig(
+            capacity=capacity if capacity is not None else base.capacity,
+            ttl_seconds=ttl_seconds if ttl_seconds is not None else base.ttl_seconds,
+            window_size=window_size if window_size is not None else base.window_size,
+            hit_rate_threshold=(
+                hit_rate_threshold if hit_rate_threshold is not None else base.hit_rate_threshold
+            ),
+            tool_delay_seconds=base.tool_delay_seconds,
+            policy=resolved_policy,
+            initial_policy=initial_policy if initial_policy is not None else base.initial_policy,
+            match_mode=base.match_mode,
+            similarity_threshold=(
+                similarity_threshold if similarity_threshold is not None else base.similarity_threshold
+            ),
+        )
         self._cache: BaseCache | None = None
         self._none_metrics = CacheMetrics()
-        self._semantic = SemanticMatcher(api_key=google_api_key)
+        self._semantic = SemanticMatcher(
+            api_key=api_key or google_api_key,
+            model=embedding_model,
+            openai_model=openai_embedding_model,
+            openai_api_key=openai_api_key,
+        )
         self._exact_hits = 0
         self._semantic_hits = 0
         self._init_cache()
+
+    def __call__(
+        self,
+        ttl: float | None = None,
+        match_mode: str | MatchMode | None = None,
+        similarity_threshold: float | None = None,
+    ) -> Callable:
+        """Decorate a function so it caches using this CacheManager instance."""
+        from src.cache.decorator import adaptive_cache
+
+        return adaptive_cache(
+            ttl=ttl,
+            match_mode=match_mode,
+            similarity_threshold=similarity_threshold,
+            manager=self,
+        )
 
     def _init_cache(self) -> None:
         policy, cap = self._config.policy, self._config.capacity
@@ -73,6 +126,7 @@ class CacheManager:
                 cap,
                 window_size=self._config.window_size,
                 switch_threshold=self._config.hit_rate_threshold,
+                initial_policy=self._config.initial_policy,
             )
         else:
             raise ValueError(f"Unsupported cache policy: {policy}")
@@ -88,7 +142,6 @@ class CacheManager:
         tool: str,
         args: dict[str, Any],
         exact_key: str,
-        threshold: float,
     ) -> tuple[str, Any, float] | None:
         if self._cache is None:
             return None
@@ -114,7 +167,7 @@ class CacheManager:
             if entry.embedding is None:
                 entry.embedding = self._semantic.embed(entry.args)
             sim = self._semantic.score(query_vec, entry.embedding)
-            if sim >= threshold and (best is None or sim > best[2]):
+            if best is None or sim > best[2]:
                 best = (cand_key, entry.value, sim)
         return best
 
@@ -157,23 +210,28 @@ class CacheManager:
             )
 
         # 2. Semantic fallback
+        best_sim = 0.0
         if mode == MatchMode.SEMANTIC:
-            match = self._find_semantic_match(tool, clean_args, exact_key, threshold)
+            match = self._find_semantic_match(tool, clean_args, exact_key)
             if match is not None:
                 matched_key, val, sim = match
-                self._cache.get(matched_key)
-                self._semantic_hits += 1
-                return CacheResult(
-                    key=exact_key, value=val, hit=True, latency_ms=elapsed(),
-                    matched_key=matched_key, match_type="semantic", similarity=round(sim, 4),
-                )
+                best_sim = round(sim, 4)
+                if sim >= threshold:
+                    self._cache.get(matched_key)
+                    self._semantic_hits += 1
+                    return CacheResult(
+                        key=exact_key, value=val, hit=True, latency_ms=elapsed(),
+                        matched_key=matched_key, match_type="semantic", similarity=best_sim,
+                    )
 
         # 3. Miss
         if peeked is None:
             self._cache.get(exact_key)
         else:
             self._cache.metrics.record_miss()
-        return CacheResult(key=exact_key, value=None, hit=False, latency_ms=elapsed())
+        return CacheResult(
+            key=exact_key, value=None, hit=False, latency_ms=elapsed(), similarity=best_sim
+        )
 
     def store(
         self,
@@ -254,6 +312,13 @@ def get_default_cache_manager(config: CacheConfig | None = None) -> CacheManager
     if _DEFAULT_CACHE_MANAGER is None:
         _DEFAULT_CACHE_MANAGER = CacheManager(config or default_config())
     return _DEFAULT_CACHE_MANAGER
+
+
+def set_default_cache_manager(manager: CacheManager) -> CacheManager:
+    """Register *manager* as the shared application CacheManager."""
+    global _DEFAULT_CACHE_MANAGER
+    _DEFAULT_CACHE_MANAGER = manager
+    return manager
 
 
 def reset_default_cache_manager() -> None:

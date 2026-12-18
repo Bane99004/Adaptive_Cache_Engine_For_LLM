@@ -8,11 +8,9 @@ pydantic>=2.6.0  # Data validation and settings management schemas
 fastapi>=0.110.0  # High-performance async web framework for REST API
 uvicorn[standard]>=0.27.0  # Production-grade ASGI web server implementation
 
-# --- CACHE ---
-google-genai>=1.0.0  # Official Google GenAI SDK for semantic cache embeddings
-
-# --- AGENT ---
-openai>=1.12.0  # Official client for LLM-based tool selection and reasoning
+# --- GENAI ---
+google-genai>=1.0.0  # Official Google GenAI SDK for Gemini agent tool calling and semantic embeddings
+openai>=1.12.0  # Official OpenAI SDK used as fallback for agent tool calling and embeddings
 
 # --- DASHBOARD ---
 streamlit>=1.30.0  # Interactive dashboard UI for chat, metrics, and benchmark graphs

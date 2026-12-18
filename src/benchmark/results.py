@@ -29,6 +29,9 @@ class BenchmarkRunResult:
     avg_latency_ms: float
     total_time_ms: float
     speedup_vs_none: float = 1.0
+    exact_hits: int = 0
+    semantic_hits: int = 0
+    switch_history: list[dict[str, Any]] = field(default_factory=list)
     extra_stats: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -68,6 +71,8 @@ class BenchmarkSuiteResult:
             "workload",
             "total_requests",
             "hits",
+            "exact_hits",
+            "semantic_hits",
             "misses",
             "evictions",
             "hit_rate",
@@ -91,15 +96,19 @@ class BenchmarkSuiteResult:
         """Convert benchmark runs to a pandas DataFrame (if pandas is installed)."""
         try:
             import pandas as pd
+
             records = [
                 {
                     "Policy": r.policy,
                     "Workload": r.workload,
                     "Requests": r.total_requests,
                     "Hits": r.hits,
+                    "Exact Hits": r.exact_hits,
+                    "Semantic Hits": r.semantic_hits,
                     "Misses": r.misses,
                     "Evictions": r.evictions,
                     "Hit Rate (%)": round(r.hit_rate * 100, 2),
+                    "Switches": len(r.switch_history),
                     "Avg Latency (ms)": round(r.avg_latency_ms, 4),
                     "Total Time (ms)": round(r.total_time_ms, 2),
                     "Speedup vs NONE": round(r.speedup_vs_none, 2),

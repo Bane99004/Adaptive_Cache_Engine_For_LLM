@@ -24,7 +24,7 @@ class ChatResponseSchema(BaseModel):
     hit: bool = False
     latency_ms: float
     match_type: str = "miss"
-    similarity: float = 0.0
+    tool_calls: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class ConfigUpdateRequest(BaseModel):

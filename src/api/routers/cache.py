@@ -31,16 +31,9 @@ def get_cache_stats(
     raw_stats = cache_mgr.stats()
 
     # Query per-function stats directly from decorated tools
-    from src.tools.registry import DEFAULT_REGISTRY
+    from src.tools import TOOLS
 
-    functions_stats = {}
-    for tool_spec in DEFAULT_REGISTRY.list_tools():
-        name = tool_spec["name"]
-        defn = DEFAULT_REGISTRY.get(name)
-        fn = defn.func
-        if hasattr(fn, "function_stats"):
-            functions_stats[name] = fn.function_stats()
-    raw_stats["functions"] = functions_stats
+    raw_stats["functions"] = {fn.__name__: fn.function_stats() for fn in TOOLS}
 
     return StatsResponseSchema(**raw_stats)
 
@@ -90,13 +83,10 @@ def clear_cache_endpoint(
     cache_mgr.clear()
 
     # Reset per-function counters directly on decorated tools
-    from src.tools.registry import DEFAULT_REGISTRY
+    from src.tools import TOOLS
 
-    for tool_spec in DEFAULT_REGISTRY.list_tools():
-        defn = DEFAULT_REGISTRY.get(tool_spec["name"])
-        fn = defn.func
-        if hasattr(fn, "reset_stats"):
-            fn.reset_stats()
+    for fn in TOOLS:
+        fn.reset_stats()
 
     return CacheClearResponseSchema(
         status="cleared",

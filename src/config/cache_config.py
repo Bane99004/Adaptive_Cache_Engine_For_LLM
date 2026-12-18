@@ -57,9 +57,9 @@ class CacheConfig:
     hit_rate_threshold: float = 0.5
     tool_delay_seconds: float = 0.3
     policy: CachePolicy = CachePolicy.ADAPTIVE
+    initial_policy: str = "lru"
     match_mode: MatchMode = MatchMode.EXACT
     similarity_threshold: float = 0.75
-
 
 def default_config() -> CacheConfig:
     """Return a fresh CacheConfig with sensible defaults."""

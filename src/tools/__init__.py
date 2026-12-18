@@ -1,21 +1,26 @@
 """
-L3 — Tools Layer
+L3 — Tools Package
 
-Exports:
-- Product catalog: ProductCatalog, search_catalog
-- Calculator: calculate
-- Registry: ToolDefinition, ToolRegistry, DEFAULT_REGISTRY
+Exports the two real tools:
+- get_weather  (Exact match | TTL = 300s)
+- scrape_web   (Semantic match | TTL = 600s)
 """
 
-from src.tools.calculator import calculate
-from src.tools.catalog import ProductCatalog, search_catalog
-from src.tools.registry import DEFAULT_REGISTRY, ToolDefinition, ToolRegistry
+from src.cache import CacheManager, set_default_cache_manager
 
-__all__ = [
-    "ProductCatalog",
-    "search_catalog",
-    "calculate",
-    "ToolDefinition",
-    "ToolRegistry",
-    "DEFAULT_REGISTRY",
-]
+cache = set_default_cache_manager(
+    CacheManager(
+        policy="ADAPTIVE",
+        initial_policy="lru",
+        capacity=64,
+        embedding_model="gemini-embedding-2",
+        openai_embedding_model="text-embedding-3-small",
+    )
+)
+
+from src.tools.weather import get_weather
+from src.tools.webscrape import scrape_web
+
+TOOLS = [get_weather, scrape_web]
+
+__all__ = ["cache", "get_weather", "scrape_web", "TOOLS"]

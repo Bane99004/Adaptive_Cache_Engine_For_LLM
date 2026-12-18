@@ -1,15 +1,13 @@
 """
 L5 — Chat Router
-
-Delegates user chat queries to L4 Agent.
-Routes only, no business logic.
 """
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
+import traceback
 
-from src.agent.agent import Agent
+from src.agent import Agent
 from src.api.dependencies import get_agent
 from src.api.schemas import ChatRequest, ChatResponseSchema
 
@@ -21,15 +19,13 @@ def chat_endpoint(
     payload: ChatRequest,
     agent: Agent = Depends(get_agent),
 ) -> ChatResponseSchema:
-    """
-    Process a chat message through the cache-accelerated agent.
+    """Process a user prompt through the Gemini Agent and cached tools."""
+    try:
+        response = agent.chat(payload.message)
+    except Exception as exc:
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
 
-    Executes:
-    1. Tool selection (LLM or rule-based fallback).
-    2. Cached execution via ToolExecutor (L4) and CacheManager (L2).
-    3. Natural language response synthesis.
-    """
-    response = agent.chat(payload.message)
     return ChatResponseSchema(
         answer=response.answer,
         tool=response.tool,
@@ -37,5 +33,5 @@ def chat_endpoint(
         hit=response.hit,
         latency_ms=response.latency_ms,
         match_type=response.match_type,
-        similarity=response.similarity,
+        tool_calls=response.tool_calls,
     )

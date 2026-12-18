@@ -49,21 +49,20 @@ DEPENDENCIES: List[Dependency] = [
         description="Production-grade ASGI web server implementation",
         required_for_layer="L5",
     ),
-    # L2: Semantic cache embeddings
+    # L2 & L4: Google GenAI + OpenAI Fallback (Semantic Embeddings + Tool-Calling Agent)
     Dependency(
         name="google-genai",
         version_spec=">=1.0.0",
-        category="cache",
-        description="Official Google GenAI SDK for semantic cache embeddings",
-        required_for_layer="L2",
+        category="genai",
+        description="Official Google GenAI SDK for Gemini agent tool calling and semantic embeddings",
+        required_for_layer="L2 / L4",
     ),
-    # L4: Agent & LLM layer
     Dependency(
         name="openai",
         version_spec=">=1.12.0",
-        category="agent",
-        description="Official client for LLM-based tool selection and reasoning",
-        required_for_layer="L4",
+        category="genai",
+        description="Official OpenAI SDK used as fallback for agent tool calling and embeddings",
+        required_for_layer="L2 / L4",
     ),
     # L7: Dashboard & Visualization
     Dependency(

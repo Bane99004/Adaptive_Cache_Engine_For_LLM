@@ -34,14 +34,21 @@ class AdaptiveCache(BaseCache):
         capacity: int,
         window_size: int = 200,
         switch_threshold: float = 0.05,
+        initial_policy: str = "lru",
     ) -> None:
         """Initialize the real cache, LRU/LFU shadow simulators, and tracking windows."""
         super().__init__(capacity)
         self._window_size = window_size
         self._switch_threshold = switch_threshold
 
-        self._active_policy = "lru"
-        self._real_cache: BaseCache = LRUCache(capacity)
+        init_pol = initial_policy.strip().lower()
+        if init_pol not in ("lru", "lfu"):
+            raise ValueError(f"initial_policy must be 'lru' or 'lfu', got '{initial_policy}'")
+
+        self._active_policy = init_pol
+        self._real_cache: BaseCache = (
+            LRUCache(capacity) if init_pol == "lru" else LFUCache(capacity)
+        )
         self._lru_shadow = LRUCache(capacity)
         self._lfu_shadow = LFUCache(capacity)
 
