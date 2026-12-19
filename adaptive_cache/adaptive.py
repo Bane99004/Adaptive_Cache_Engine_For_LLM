@@ -10,10 +10,10 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass
 from typing import Any
-from src.cache.base import BaseCache
-from src.cache.lfu import LFUCache
-from src.cache.lru import LRUCache
-from src.cache.metrics import CacheMetrics
+from adaptive_cache.base import BaseCache
+from adaptive_cache.lfu import LFUCache
+from adaptive_cache.lru import LRUCache
+from adaptive_cache.metrics import CacheMetrics
 
 _PRESENT = True
 

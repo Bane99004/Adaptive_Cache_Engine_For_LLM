@@ -11,8 +11,8 @@ from __future__ import annotations
 from collections import OrderedDict, defaultdict
 from typing import Any
 
-from src.cache.base import BaseCache
-from src.cache.metrics import CacheMetrics
+from adaptive_cache.base import BaseCache
+from adaptive_cache.metrics import CacheMetrics
 
 class LFUCache(BaseCache):
     """

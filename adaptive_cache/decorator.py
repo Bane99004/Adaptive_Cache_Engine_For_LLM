@@ -12,8 +12,8 @@ import inspect
 import time
 from typing import Any, Callable
 
-from src.cache.manager import CacheManager, get_default_cache_manager
-from src.config.cache_config import CacheConfig, CachePolicy, MatchMode, default_config
+from adaptive_cache.manager import CacheManager, get_default_cache_manager
+from adaptive_cache.config import CacheConfig, CachePolicy, MatchMode, default_config
 
 
 def _args_to_dict(func: Callable, args: tuple, kwargs: dict[str, Any]) -> dict[str, Any]:

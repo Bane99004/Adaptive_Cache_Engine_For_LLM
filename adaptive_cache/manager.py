@@ -12,14 +12,14 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from src.cache.adaptive import AdaptiveCache
-from src.cache.base import BaseCache
-from src.cache.lfu import LFUCache
-from src.cache.lru import LRUCache
-from src.cache.metrics import CacheMetrics
-from src.cache.semantic import SemanticMatcher
-from src.config.cache_config import CacheConfig, CachePolicy, MatchMode, default_config
-from src.models.cache_models import CacheResult
+from adaptive_cache.adaptive import AdaptiveCache
+from adaptive_cache.base import BaseCache
+from adaptive_cache.lfu import LFUCache
+from adaptive_cache.lru import LRUCache
+from adaptive_cache.metrics import CacheMetrics
+from adaptive_cache.semantic import SemanticMatcher
+from adaptive_cache.config import CacheConfig, CachePolicy, MatchMode, default_config
+from adaptive_cache.models import CacheResult
 
 
 def _parse_mode(mode: MatchMode | str) -> MatchMode:
@@ -104,7 +104,7 @@ class CacheManager:
         similarity_threshold: float | None = None,
     ) -> Callable:
         """Decorate a function so it caches using this CacheManager instance."""
-        from src.cache.decorator import adaptive_cache
+        from adaptive_cache.decorator import adaptive_cache
 
         return adaptive_cache(
             ttl=ttl,

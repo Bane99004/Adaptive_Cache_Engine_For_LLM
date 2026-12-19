@@ -9,9 +9,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from src.cache.base import BaseCache
-from src.cache.dll import DoublyLinkedList, Node
-from src.cache.metrics import CacheMetrics
+from adaptive_cache.base import BaseCache
+from adaptive_cache.dll import DoublyLinkedList, Node
+from adaptive_cache.metrics import CacheMetrics
 
 
 class LRUCache(BaseCache):

@@ -53,3 +53,8 @@ htmlcov/
 *.csv
 *.json
 claude.md
+
+# Packaging / PyPI build artifacts
+dist/
+build/
+*.egg-info/
